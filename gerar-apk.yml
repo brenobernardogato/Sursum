@@ -1,0 +1,67 @@
+name: Gerar APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Apontar a lista de vídeos do site
+        run: |
+          sed -i "s#const VIDEOS_URL='';#const VIDEOS_URL='https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/videos.json';#" www/index.html
+          grep -c "github.io" www/index.html
+
+      - name: Criar o projeto Android e os ícones
+        run: |
+          npx cap add android
+          npx capacitor-assets generate --android
+          npx cap sync android
+
+      - name: Numerar a versão
+        run: |
+          sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" android/app/build.gradle
+
+      - name: Compilar
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Assinar o APK
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          cd android/app/build/outputs/apk/release
+          $BT/zipalign -p 4 app-release-unsigned.apk alinhado.apk
+          $BT/apksigner sign --ks "$GITHUB_WORKSPACE/signing/sursum.p12" --ks-type pkcs12 --ks-pass pass:sursum-chave --key-pass pass:sursum-chave --ks-key-alias sursum --out "$GITHUB_WORKSPACE/sursum.apk" alinhado.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sursum-apk
+          path: sursum.apk
+
+      - name: Publicar na aba Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Sursum ${{ github.run_number }}
+          files: sursum.apk
+          make_latest: true
